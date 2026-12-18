@@ -38,7 +38,6 @@ jobs:
           RES_DIR=$(clang -print-resource-dir)
           COMMON_FLAGS="--target=x86_64-apple-macos10.9 -DKERNEL -mkernel -nostdinc -fno-builtin -fno-stack-protector -fno-pic -fno-common -O2 -isystem MacKernelSDK/Headers -isystem $RES_DIR/include -IIntelMausiEthernet -include IntelMausiEthernet/IntelMausiEthernetV2-Prefix.pch -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-parentheses -Wno-logical-op-parentheses -Wno-unused-variable -Wno-unused-function -Wno-unknown-warning-option"
           compile_one() {
-            local out="$1"; shift
             local log
             log=$(mktemp)
             if ! "$@" >"$log" 2>&1; then
@@ -51,14 +50,15 @@ jobs:
             cat "$log"
             rm -f "$log"
           }
+          compile_one clang $COMMON_FLAGS -std=gnu99 -c scripts/cross/kext_entry.c -o build/obj/kext_entry.o
           for src in netdev mac phy nvm manage ich8lan; do
             echo "::group::Compile $src.c"
-            compile_one "build/obj/$src.o" clang $COMMON_FLAGS -std=gnu99 -c "IntelMausiEthernet/$src.c" -o "build/obj/$src.o"
+            compile_one clang $COMMON_FLAGS -std=gnu99 -c "IntelMausiEthernet/$src.c" -o "build/obj/$src.o"
             echo "::endgroup::"
           done
           for src in IntelMausiEthernet IntelMausiHardware IntelMausiSetup; do
             echo "::group::Compile $src.cpp"
-            compile_one "build/obj/$src.o" clang++ $COMMON_FLAGS -std=gnu++11 -fapple-kext -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
+            compile_one clang++ $COMMON_FLAGS -std=gnu++11 -fapple-kext -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
             echo "::endgroup::"
           done
 
@@ -66,8 +66,9 @@ jobs:
         run: |
           set -e
           LOG=$(mktemp)
-          if ! ld64.lld -arch x86_64 -kext -platform_version macos 10.9 10.15 -dead_strip \
+          if ! ld64.lld -arch x86_64 -bundle -platform_version macos 10.9 10.15 -dead_strip \
             -undefined dynamic_lookup \
+            -u _kmod_info -u __start -u __stop -u __realmain -u __antimain \
             -o build/IntelMausi.kext/Contents/MacOS/IntelMausi \
             build/obj/*.o \
             MacKernelSDK/Library/x86_64/libkmod.a \
@@ -77,6 +78,20 @@ jobs:
             exit 1
           fi
           cat "$LOG"
+          python3 - <<'PY'
+          import struct
+          p = 'build/IntelMausi.kext/Contents/MacOS/IntelMausi'
+          b = bytearray(open(p, 'rb').read())
+          magic, cputype = struct.unpack_from('<II', b, 0)
+          assert magic == 0xfeedfacf and cputype == 0x01000007, 'unexpected Mach-O header'
+          # Convert MH_BUNDLE (8) to MH_KEXT_BUNDLE (11) and clear executable-only flags.
+          struct.pack_into('<I', b, 12, 11)
+          flags = struct.unpack_from('<I', b, 24)[0]
+          flags &= ~(0x1 | 0x8 | 0x80 | 0x200000)  # ~MH_NOUNDEFS, ~MH_BINDATLOAD, ~MH_TWOLEVEL, ~MH_PIE
+          struct.pack_into('<I', b, 24, flags)
+          open(p, 'wb').write(b)
+          print(f"Patched Mach-O filetype to MH_KEXT_BUNDLE (11), flags={hex(flags)}")
+          PY
           file build/IntelMausi.kext/Contents/MacOS/IntelMausi || true
 
       - name: Verify Mach-O kext structure
@@ -100,7 +115,7 @@ jobs:
                       soff = off + 72
                       for i in range(nsects):
                           sname = b[soff:soff+16].split(b'\0')[0].decode()
-                          ssize = struct.unpack_from('<Q', b, soff+24)[0]
+                          ssize = struct.unpack_from('<Q', b, soff+40)[0]
                           print(f"   sect {sname:20} size={hex(ssize)}")
                           soff += 80
                   elif cmd == 0x2: # LC_SYMTAB
@@ -129,7 +144,7 @@ jobs:
           defs_line = next((l for l in txt.splitlines() if l.startswith('DEFINED KEY SYMBOLS:')), '')
           bad = [s for s in ('__realmain', '__antimain', '_kmod_info') if s in lines]
           missing = [s for s in ('__start', '__stop', '_kmod_info') if s not in defs_line]
-          if bad or missing or 'Traceback' in txt:
+          if bad or missing or 'filetype=11 ' not in txt or 'Traceback' in txt:
               hdr = ' | '.join(l for l in txt.splitlines() if l.startswith(('magic=', 'SEG ', '   sect ', 'DEFINED')))
               print(f"::error::verify failed bad={bad} missing={missing} :: {hdr[:1800]}")
               sys.exit(1)
