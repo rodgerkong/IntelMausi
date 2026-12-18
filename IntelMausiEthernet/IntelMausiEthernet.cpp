@@ -194,6 +194,7 @@ bool IntelMausi::init(OSDictionary *properties)
         wolCapable = false;
         wolActive = false;
         enableCSO6 = false;
+        enableWakeS5 = true;
         pciPMCtrlOffset = 0;
         maxLatency = 0;
         debugger = NULL;
@@ -255,6 +256,7 @@ bool IntelMausi::start(IOService *provider)
 {
     int tmp = 0;
     bool result;
+    bool forceWol = false;
 
     if (!PE_parse_boot_argn("-mausiwol", &tmp, sizeof(tmp))) {
         tmp = provider->getProperty("mausi-force-wol") != nullptr;
@@ -262,6 +264,7 @@ bool IntelMausi::start(IOService *provider)
 
     if (tmp != 0) {
         wolCapable = wolActive = true;
+        forceWol = true;
     }
 
     result = super::start(provider);
@@ -294,6 +297,10 @@ bool IntelMausi::start(IOService *provider)
 
     if (!intelStart()) {
         goto error2;
+    }
+    if (forceWol) {
+        /* intelStart() restores adapterData.wol from EEPROM; keep magic packet enabled. */
+        adapterData.wol |= E1000_WUFC_MAG;
     }
     if (!setupMediumDict()) {
         IOLog("[IntelMausi]: Failed to setup medium dictionary.\n");
@@ -437,7 +444,30 @@ void IntelMausi::systemWillShutdown(IOOptionBits specifier)
     DebugLog("[IntelMausi]: systemWillShutdown() ===>\n");
 
     if ((kIOMessageSystemWillPowerOff | kIOMessageSystemWillRestart) & specifier) {
+        bool wasEnabled = isEnabled;
+        bool wakeFromS5 = enableWakeS5 && wolCapable && wolActive;
+
+        IOLog("[IntelMausi]: systemWillShutdown: enabled=%d wolCapable=%d wolActive=%d enableWakeS5=%d wol=0x%x\n",
+              wasEnabled, wolCapable, wolActive, enableWakeS5, adapterData.wol);
+
+        if (wakeFromS5) {
+            adapterData.wol |= E1000_WUFC_MAG;
+            if (!wasEnabled) {
+                /* driverDisable() returns early when the interface is already down,
+                 * so program the wake registers explicitly here.
+                 */
+                intelDisable();
+            }
+        }
+
         disable(netif);
+
+        if (wakeFromS5) {
+            /* S5 shutdown skips setPowerState(kPowerStateOff); arm PME in PMCSR
+             * and place the controller into D3 so the PCH can wake it.
+             */
+            setPowerStateSleepAction(this, NULL, NULL, NULL, NULL);
+        }
 
         /* Restore the original MAC address. */
         adapterData.hw.mac.ops.rar_set(&adapterData.hw, adapterData.hw.mac.perm_addr, 0);
@@ -1524,6 +1554,10 @@ IOReturn IntelMausi::setWakeOnMagicPacket(bool active)
 
     if (wolCapable) {
         wolActive = active;
+        if (active)
+            adapterData.wol |= E1000_WUFC_MAG;
+        else
+            adapterData.wol &= ~E1000_WUFC_MAG;
         DebugLog("[IntelMausi]: Wake on magic packet %s.\n", active ? "enabled" : "disabled");
         result = kIOReturnSuccess;
     }

@@ -196,13 +196,15 @@ IOReturn IntelMausi::setPowerStateSleepAction(OSObject *owner, void *arg1, void 
     IntelMausi *ethCtlr = OSDynamicCast(IntelMausi, owner);
     IOPCIDevice *dev;
     UInt16 val16;
+    UInt16 oldVal16;
     UInt8 offset;
 
-    if (ethCtlr) {
+    if (ethCtlr && ethCtlr->pciDevice) {
         dev = ethCtlr->pciDevice;
         offset = ethCtlr->pciPMCtrlOffset;
 
-        val16 = dev->extendedConfigRead16(offset);
+        oldVal16 = dev->extendedConfigRead16(offset);
+        val16 = oldVal16;
 
         val16 &= ~(kPCIPMCSPowerStateMask | kPCIPMCSPMEStatus | kPCIPMCSPMEEnable);
 
@@ -212,6 +214,8 @@ IOReturn IntelMausi::setPowerStateSleepAction(OSObject *owner, void *arg1, void 
             val16 |= kPCIPMCSPowerStateD3;
 
         dev->extendedConfigWrite16(offset, val16);
+        IOLog("[IntelMausi]: setPowerStateSleep: wolActive=%d PMCSR=0x%04x -> 0x%04x\n",
+              ethCtlr->wolActive, oldVal16, val16);
 
         IOSleep(10);
     }
@@ -377,12 +381,15 @@ void IntelMausi::intelDisable()
     struct IntelAddrData addrData;
     struct e1000_hw *hw = &adapterData.hw;
     u32 ctrl, ctrlExt, rctl, status;
-    u32 wufc = adapterData.wol, linkStatus = kIONetworkLinkValid;
+    u32 wufc = wolActive ? (adapterData.wol | E1000_WUFC_MAG) : 0;
+    u32 linkStatus = kIONetworkLinkValid;
     int retval = 0;
 
     DebugLog("[IntelMausi]: intelDisable()<===");
     DebugLog("[IntelMausi]: wolCapable=%u",wolCapable);
     DebugLog("[IntelMausi]: wolActive=%u",wolActive);
+    IOLog("[IntelMausi]: intelDisable: wolCapable=%d wolActive=%d wufc=0x%08x flags2=0x%x\n",
+          wolCapable, wolActive, wufc, adapterData.flags2);
 
 #ifdef __PRIVATE_SPI__
     polling = false;
@@ -428,6 +435,11 @@ void IntelMausi::intelDisable()
             intelWriteMem32(E1000_CTRL_EXT, ctrlExt);
         }
 
+        /* Ensure the PHY is out of power-down before programming Sx wake
+         * registers (matches Linux __e1000_shutdown for S3/S4/S5).
+         */
+        e1000e_power_up_phy(&adapterData);
+
         if (adapterData.flags & FLAG_IS_ICH)
             e1000_suspend_workarounds_ich8lan(hw);
 
@@ -452,8 +464,10 @@ void IntelMausi::intelDisable()
         e1000e_igp3_phy_powerdown_workaround_ich8lan(&adapterData.hw);
     } else if (hw->mac.type >= e1000_pch_lpt) {
         if (wufc && !(wufc & (E1000_WUFC_EX | E1000_WUFC_MC | E1000_WUFC_BC))) {
-            /* ULP does not support wake from unicast, multicast or broadcast. */
-            e1000_enable_ulp_lpt_lp(hw, false);
+            /* ULP does not support wake from unicast, multicast or broadcast.
+             * Enter ULP in Sx mode (to_sx = true) so WOL_HOST stays enabled.
+             */
+            e1000_enable_ulp_lpt_lp(hw, true);
         }
     }
 
