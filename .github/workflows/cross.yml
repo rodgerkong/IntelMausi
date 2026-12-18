@@ -36,7 +36,7 @@ jobs:
           set -e
           mkdir -p build/obj build/IntelMausi.kext/Contents/MacOS
           RES_DIR=$(clang -print-resource-dir)
-          COMMON_FLAGS="--target=x86_64-apple-macos10.9 -mkernel -nostdinc -fno-builtin -fno-stack-protector -fno-pic -fno-common -O2 -isystem MacKernelSDK/Headers -isystem $RES_DIR/include -IIntelMausiEthernet -include IntelMausiEthernet/IntelMausiEthernetV2-Prefix.pch -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-parentheses -Wno-logical-op-parentheses -Wno-unused-variable -Wno-unused-function -Wno-unknown-warning-option"
+          COMMON_FLAGS="--target=x86_64-apple-macos10.9 -DKERNEL -mkernel -nostdinc -fno-builtin -fno-stack-protector -fno-pic -fno-common -O2 -isystem MacKernelSDK/Headers -isystem $RES_DIR/include -IIntelMausiEthernet -include IntelMausiEthernet/IntelMausiEthernetV2-Prefix.pch -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-parentheses -Wno-logical-op-parentheses -Wno-unused-variable -Wno-unused-function -Wno-unknown-warning-option"
           compile_one() {
             local out="$1"; shift
             local log
@@ -58,7 +58,7 @@ jobs:
           done
           for src in IntelMausiEthernet IntelMausiHardware IntelMausiSetup; do
             echo "::group::Compile $src.cpp"
-            compile_one "build/obj/$src.o" clang++ $COMMON_FLAGS -std=gnu++11 -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
+            compile_one "build/obj/$src.o" clang++ $COMMON_FLAGS -std=gnu++11 -fapple-kext -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
             echo "::endgroup::"
           done
 
