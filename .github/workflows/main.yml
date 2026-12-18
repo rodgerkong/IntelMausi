@@ -48,6 +48,7 @@ jobs:
 
   analyze-clang:
     name: Analyze Clang
+    if: github.repository_owner == 'acidanthera'
     runs-on: macos-15
     env:
       JOB_TYPE: ANALYZE
