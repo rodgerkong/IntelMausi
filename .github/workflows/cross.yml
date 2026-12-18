@@ -37,26 +37,46 @@ jobs:
           mkdir -p build/obj build/IntelMausi.kext/Contents/MacOS
           RES_DIR=$(clang -print-resource-dir)
           COMMON_FLAGS="--target=x86_64-apple-macos10.9 -mkernel -nostdinc -fno-builtin -fno-stack-protector -fno-pic -fno-common -O2 -isystem MacKernelSDK/Headers -isystem $RES_DIR/include -IIntelMausiEthernet -include IntelMausiEthernet/IntelMausiEthernetV2-Prefix.pch -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-parentheses -Wno-logical-op-parentheses -Wno-unused-variable -Wno-unused-function -Wno-unknown-warning-option"
+          compile_one() {
+            local out="$1"; shift
+            local log
+            log=$(mktemp)
+            if ! "$@" >"$log" 2>&1; then
+              cat "$log"
+              grep -E 'error:|fatal error:' "$log" | head -8 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            fi
+            cat "$log"
+            rm -f "$log"
+          }
           for src in netdev mac phy nvm manage ich8lan; do
             echo "::group::Compile $src.c"
-            clang $COMMON_FLAGS -std=gnu99 -c "IntelMausiEthernet/$src.c" -o "build/obj/$src.o"
+            compile_one "build/obj/$src.o" clang $COMMON_FLAGS -std=gnu99 -c "IntelMausiEthernet/$src.c" -o "build/obj/$src.o"
             echo "::endgroup::"
           done
           for src in IntelMausiEthernet IntelMausiHardware IntelMausiSetup; do
             echo "::group::Compile $src.cpp"
-            clang++ $COMMON_FLAGS -std=gnu++11 -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
+            compile_one "build/obj/$src.o" clang++ $COMMON_FLAGS -std=gnu++11 -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
             echo "::endgroup::"
           done
 
       - name: Link kext binary
         run: |
           set -e
-          ld64.lld -arch x86_64 -kext -platform_version macos 10.9 10.15 -dead_strip \
+          LOG=$(mktemp)
+          if ! ld64.lld -arch x86_64 -kext -platform_version macos 10.9 10.15 -dead_strip \
             -undefined dynamic_lookup \
             -o build/IntelMausi.kext/Contents/MacOS/IntelMausi \
             build/obj/*.o \
             MacKernelSDK/Library/x86_64/libkmod.a \
-            stubs/IOKit.tbd
+            stubs/IOKit.tbd >"$LOG" 2>&1; then
+            cat "$LOG"
+            head -12 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+          cat "$LOG"
           file build/IntelMausi.kext/Contents/MacOS/IntelMausi || true
 
       - name: Package IntelMausi.kext
