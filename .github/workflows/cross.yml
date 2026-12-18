@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/cross.yml'
       - 'IntelMausiEthernet/**'
+      - 'scripts/cross/**'
   workflow_dispatch:
 
 jobs:
@@ -105,6 +106,7 @@ jobs:
               print(f"magic={hex(magic)} cputype={hex(cputype)} filetype={filetype} (11=MH_KEXT_BUNDLE) ncmds={ncmds} flags={hex(flags)}")
               off = 32
               undefs, defs = [], set()
+              sections = {}
               for _ in range(ncmds):
                   cmd, cmdsize = struct.unpack_from('<II', b, off)
                   if cmd == 0x19: # LC_SEGMENT_64
@@ -116,6 +118,7 @@ jobs:
                       for i in range(nsects):
                           sname = b[soff:soff+16].split(b'\0')[0].decode()
                           ssize = struct.unpack_from('<Q', b, soff+40)[0]
+                          sections[f"{name},{sname}"] = ssize
                           print(f"   sect {sname:20} size={hex(ssize)}")
                           soff += 80
                   elif cmd == 0x2: # LC_SYMTAB
@@ -129,27 +132,34 @@ jobs:
                           elif (n_type & 0x01):
                               defs.add(sym)
                   off += cmdsize
-              print("DEFINED KEY SYMBOLS:", sorted(s for s in defs if 'kmod' in s or 'start' in s or 'stop' in s or 'realmain' in s or 'antimain' in s or 'IntelMausi' in s)[:15])
-              print(f"UNDEFINED SYMBOLS ({len(undefs)}):")
+              key_syms = sorted(s for s in defs if 'kmod' in s or s in ('__start', '__stop', '__realmain', '__antimain', '_OSKextGetCurrentIdentifier'))
+              print("KEY DEFINED SYMBOLS:", key_syms)
+              print(f"TOTAL DEFINED: {len(defs)} | UNDEFINED: {len(undefs)}")
+              print("UNDEFINED SYMBOLS:")
               for u in sorted(undefs): print("  U", u)
+
+              bad = [s for s in ('__realmain', '__antimain', '_kmod_info', '__start', '__stop') if s not in defs]
+              problems = []
+              if magic != 0xfeedfacf or filetype != 11: problems.append(f"bad header filetype={filetype}")
+              if bad: problems.append(f"missing entry symbols: {bad}")
+              if sections.get('__DATA,__kmod', 0) != 196: problems.append(f"bad __kmod size={sections.get('__DATA,__kmod')}")
+              if sections.get('__DATA,__mod_init_func', 0) <= 0: problems.append("empty __mod_init_func")
+              if sections.get('__TEXT,__text', 0) <= 0: problems.append("empty __text")
+              if problems:
+                  print("VERIFY_ERROR:", '; '.join(problems))
+              else:
+                  print("VERIFY_OK: MH_KEXT_BUNDLE structure, kmod_info(196B), ctors and entry symbols all valid")
           except Exception:
               traceback.print_exc()
           PY
           cat build/macho_report.txt
           cat build/macho_report.txt >> "$GITHUB_STEP_SUMMARY"
-          python3 - <<'PY'
-          import sys
-          txt = open('build/macho_report.txt').read()
-          lines = [l[4:] for l in txt.splitlines() if l.startswith('  U ')]
-          defs_line = next((l for l in txt.splitlines() if l.startswith('DEFINED KEY SYMBOLS:')), '')
-          bad = [s for s in ('__realmain', '__antimain', '_kmod_info') if s in lines]
-          missing = [s for s in ('__start', '__stop', '_kmod_info') if s not in defs_line]
-          if bad or missing or 'filetype=11 ' not in txt or 'Traceback' in txt:
-              hdr = ' | '.join(l for l in txt.splitlines() if l.startswith(('magic=', 'SEG ', '   sect ', 'DEFINED')))
-              print(f"::error::verify failed bad={bad} missing={missing} :: {hdr[:1800]}")
-              sys.exit(1)
-          print("::notice::KEXT STRUCTURE VERIFIED OK")
-          PY
+          if ! grep -q '^VERIFY_OK:' build/macho_report.txt; then
+            ERR=$(grep '^VERIFY_ERROR:' build/macho_report.txt || head -5 build/macho_report.txt)
+            echo "::error::$ERR"
+            exit 1
+          fi
+          echo "::notice::$(grep '^VERIFY_OK:' build/macho_report.txt)"
 
       - name: Package IntelMausi.kext
         run: |
@@ -163,6 +173,8 @@ jobs:
           cd build
           zip -qry IntelMausi-1.0.9-RELEASE.zip IntelMausi.kext
           unzip -l IntelMausi-1.0.9-RELEASE.zip
+          echo "::notice::ZIP SHA256: $(sha256sum IntelMausi-1.0.9-RELEASE.zip | cut -d' ' -f1)"
+          echo "::notice::BIN SHA256: $(sha256sum IntelMausi.kext/Contents/MacOS/IntelMausi | cut -d' ' -f1)"
 
       - name: Upload to Artifacts
         uses: actions/upload-artifact@v4
