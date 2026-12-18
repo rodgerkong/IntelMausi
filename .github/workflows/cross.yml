@@ -159,10 +159,13 @@ jobs:
               if kstart <= seg_text_vm or kstop <= seg_text_vm: problems.append(f"invalid kmod start/stop ptrs {hex(kstart)}/{hex(kstop)}")
               if sections.get('__DATA,__mod_init_func', 0) <= 0: problems.append("empty __mod_init_func")
               if sections.get('__TEXT,__text', 0) <= 0: problems.append("empty __text")
+              FORBIDDEN = ('___cxa', '__Unwind', '___stack_chk', '__gxx', '__Zda', '__Zna', '___udivti3', '___divti3', '___umodti3', '___modti3', '___muloti4', '___clang_rt', '___asan', '___ubsan', '__dyld_', '_main', '_printf', '_malloc', '_free')
+              bad_undef = [u for u in undefs if any(u.startswith(p) for p in FORBIDDEN)]
+              if bad_undef: problems.append(f"forbidden userland/compiler-rt imports: {bad_undef}")
               if problems:
                   print("VERIFY_ERROR:", '; '.join(problems))
               else:
-                  print("VERIFY_OK: MH_KEXT_BUNDLE header, kmod_info(196B) start/stop ptrs, ctors and entry symbols all valid")
+                  print(f"VERIFY_OK: MH_KEXT_BUNDLE header, kmod_info(196B) start/stop ptrs, ctors, entry symbols valid; all {len(undefs)} undefined symbols are clean kernel KPIs")
           except Exception:
               traceback.print_exc()
           PY
