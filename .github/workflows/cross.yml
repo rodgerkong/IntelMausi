@@ -72,7 +72,7 @@ jobs:
             -u _kmod_info -u __start -u __stop -u __realmain -u __antimain \
             -o build/IntelMausi.kext/Contents/MacOS/IntelMausi \
             build/obj/*.o \
-            MacKernelSDK/Library/x86_64/libkmod.a \
+            -force_load MacKernelSDK/Library/x86_64/libkmod.a \
             stubs/IOKit.tbd >"$LOG" 2>&1; then
             cat "$LOG"
             head -12 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
