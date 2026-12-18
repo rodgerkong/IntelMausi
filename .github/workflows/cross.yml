@@ -156,7 +156,9 @@ jobs:
           cat build/macho_report.txt >> "$GITHUB_STEP_SUMMARY"
           if ! grep -q '^VERIFY_OK:' build/macho_report.txt; then
             ERR=$(grep '^VERIFY_ERROR:' build/macho_report.txt || head -5 build/macho_report.txt)
-            echo "::error::$ERR"
+            KEYS=$(grep '^KEY DEFINED SYMBOLS:' build/macho_report.txt)
+            UK=$(grep -E '^  U .*(start|stop|kmod|OSKext|realmain|antimain)' build/macho_report.txt | tr '\n' ' ')
+            echo "::error::$ERR | $KEYS | UK: $UK"
             exit 1
           fi
           echo "::notice::$(grep '^VERIFY_OK:' build/macho_report.txt)"
