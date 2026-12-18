@@ -130,7 +130,8 @@ jobs:
           bad = [s for s in ('__realmain', '__antimain', '_kmod_info') if s in lines]
           missing = [s for s in ('__start', '__stop', '_kmod_info') if s not in defs_line]
           if bad or missing or 'Traceback' in txt:
-              print(f"::error::verify failed bad={bad} missing={missing} undef_sample={lines[:25]}")
+              hdr = ' | '.join(l for l in txt.splitlines() if l.startswith(('magic=', 'SEG ', '   sect ', 'DEFINED')))
+              print(f"::error::verify failed bad={bad} missing={missing} :: {hdr[:1800]}")
               sys.exit(1)
           print("::notice::KEXT STRUCTURE VERIFIED OK")
           PY
