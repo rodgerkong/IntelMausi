@@ -107,18 +107,25 @@ jobs:
               off = 32
               undefs, defs = [], set()
               sections = {}
+              seg_text_vm = 0
+              kmod_fileoff = None
               for _ in range(ncmds):
                   cmd, cmdsize = struct.unpack_from('<II', b, off)
                   if cmd == 0x19: # LC_SEGMENT_64
                       name = b[off+8:off+24].split(b'\0')[0].decode()
                       vmaddr, vmsize, fileoff, filesize = struct.unpack_from('<QQQQ', b, off+24)
+                      if name == '__TEXT':
+                          seg_text_vm = vmaddr
                       nsects = struct.unpack_from('<I', b, off+64)[0]
                       print(f"SEG {name:12} vm={hex(vmaddr)} size={hex(vmsize)} fileoff={fileoff} filesize={filesize}")
                       soff = off + 72
                       for i in range(nsects):
                           sname = b[soff:soff+16].split(b'\0')[0].decode()
-                          ssize = struct.unpack_from('<Q', b, soff+40)[0]
+                          saddr, ssize = struct.unpack_from('<QQ', b, soff+32)
+                          sfileoff = struct.unpack_from('<I', b, soff+48)[0]
                           sections[f"{name},{sname}"] = ssize
+                          if name == '__DATA' and sname == '__kmod':
+                              kmod_fileoff = sfileoff
                           print(f"   sect {sname:20} size={hex(ssize)}")
                           soff += 80
                   elif cmd == 0x2: # LC_SYMTAB
@@ -129,12 +136,18 @@ jobs:
                           sym = b[stroff+n_strx:end].decode()
                           if (n_type & 0x0e) == 0:
                               undefs.append(sym)
-                          elif (n_type & 0x01):
+                          elif (n_type & 0x0e) == 0x0e: # N_SECT (includes N_PEXT privatized symbols)
                               defs.add(sym)
                   off += cmdsize
               key_syms = sorted(s for s in defs if 'kmod' in s or s in ('__start', '__stop', '__realmain', '__antimain', '_OSKextGetCurrentIdentifier'))
               print("KEY DEFINED SYMBOLS:", key_syms)
               print(f"TOTAL DEFINED: {len(defs)} | UNDEFINED: {len(undefs)}")
+              kstart = kstop = 0
+              if kmod_fileoff is not None:
+                  kname = b[kmod_fileoff+16:kmod_fileoff+80].split(b'\0')[0].decode()
+                  kver = b[kmod_fileoff+80:kmod_fileoff+144].split(b'\0')[0].decode()
+                  kstart, kstop = struct.unpack_from('<QQ', b, kmod_fileoff+180)
+                  print(f"kmod_info.name={kname!r} version={kver!r} start={hex(kstart)} stop={hex(kstop)}")
               print("UNDEFINED SYMBOLS:")
               for u in sorted(undefs): print("  U", u)
 
@@ -143,12 +156,13 @@ jobs:
               if magic != 0xfeedfacf or filetype != 11: problems.append(f"bad header filetype={filetype}")
               if bad: problems.append(f"missing entry symbols: {bad}")
               if sections.get('__DATA,__kmod', 0) != 196: problems.append(f"bad __kmod size={sections.get('__DATA,__kmod')}")
+              if kstart <= seg_text_vm or kstop <= seg_text_vm: problems.append(f"invalid kmod start/stop ptrs {hex(kstart)}/{hex(kstop)}")
               if sections.get('__DATA,__mod_init_func', 0) <= 0: problems.append("empty __mod_init_func")
               if sections.get('__TEXT,__text', 0) <= 0: problems.append("empty __text")
               if problems:
                   print("VERIFY_ERROR:", '; '.join(problems))
               else:
-                  print("VERIFY_OK: MH_KEXT_BUNDLE structure, kmod_info(196B), ctors and entry symbols all valid")
+                  print("VERIFY_OK: MH_KEXT_BUNDLE header, kmod_info(196B) start/stop ptrs, ctors and entry symbols all valid")
           except Exception:
               traceback.print_exc()
           PY
