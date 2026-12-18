@@ -1,0 +1,79 @@
+name: Cross Build (Linux)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/cross.yml'
+      - 'IntelMausiEthernet/**'
+  workflow_dispatch:
+
+jobs:
+  cross-build:
+    name: Cross Build (clang + ld64.lld)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: acidanthera/MacKernelSDK
+          path: MacKernelSDK
+
+      - name: Install Clang and LLD
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+          clang --version
+          ls -l /usr/bin/ld64.lld
+
+      - name: Fetch Kernel and IOKit symbol stubs
+        run: |
+          mkdir -p stubs
+          curl -LfsS --retry 3 -o stubs/Kernel.tbd https://raw.githubusercontent.com/phracker/MacOSX-SDKs/master/MacOSX10.15.sdk/System/Library/Frameworks/Kernel.framework/Versions/A/Kernel.tbd
+          curl -LfsS --retry 3 -o stubs/IOKit.tbd https://raw.githubusercontent.com/phracker/MacOSX-SDKs/master/MacOSX10.15.sdk/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit.tbd
+          head -25 stubs/Kernel.tbd
+
+      - name: Compile kext objects
+        run: |
+          set -e
+          mkdir -p build/obj build/IntelMausi.kext/Contents/MacOS
+          RES_DIR=$(clang -print-resource-dir)
+          COMMON_FLAGS="--target=x86_64-apple-macos10.9 -mkernel -nostdinc -fno-builtin -fno-stack-protector -fno-pic -fno-common -O2 -isystem MacKernelSDK/Headers -isystem $RES_DIR/include -IIntelMausiEthernet -include IntelMausiEthernet/IntelMausiEthernetV2-Prefix.pch -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-parentheses -Wno-logical-op-parentheses -Wno-unused-variable -Wno-unused-function -Wno-unknown-warning-option"
+          for src in netdev mac phy nvm manage ich8lan; do
+            echo "::group::Compile $src.c"
+            clang $COMMON_FLAGS -std=gnu99 -c "IntelMausiEthernet/$src.c" -o "build/obj/$src.o"
+            echo "::endgroup::"
+          done
+          for src in IntelMausiEthernet IntelMausiHardware IntelMausiSetup; do
+            echo "::group::Compile $src.cpp"
+            clang++ $COMMON_FLAGS -std=gnu++11 -fno-exceptions -fno-rtti -c "IntelMausiEthernet/$src.cpp" -o "build/obj/$src.o"
+            echo "::endgroup::"
+          done
+
+      - name: Link kext binary
+        run: |
+          set -e
+          ld64.lld -arch x86_64 -kext -platform_version macos 10.9 10.15 -dead_strip \
+            -o build/IntelMausi.kext/Contents/MacOS/IntelMausi \
+            build/obj/*.o \
+            MacKernelSDK/Library/x86_64/libkmod.a \
+            stubs/Kernel.tbd stubs/IOKit.tbd
+          file build/IntelMausi.kext/Contents/MacOS/IntelMausi || true
+
+      - name: Package IntelMausi.kext
+        run: |
+          set -e
+          sed -e 's/${EXECUTABLE_NAME}/IntelMausi/g' \
+              -e 's/${PRODUCT_NAME:rfc1034identifier}/IntelMausi/g' \
+              -e 's/${PRODUCT_NAME}/IntelMausi/g' \
+              -e 's/\$MODULE_VERSION/1.0.9/g' \
+              IntelMausiEthernet/IntelMausiEthernet-Info.plist > build/IntelMausi.kext/Contents/Info.plist
+          printf 'KEXT????' > build/IntelMausi.kext/Contents/PkgInfo
+          cd build
+          zip -qry IntelMausi-1.0.9-RELEASE.zip IntelMausi.kext
+          unzip -l IntelMausi-1.0.9-RELEASE.zip
+
+      - name: Upload to Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: IntelMausi-Cross-RELEASE
+          path: build/IntelMausi-1.0.9-RELEASE.zip
