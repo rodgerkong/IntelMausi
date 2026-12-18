@@ -25,12 +25,11 @@ jobs:
           clang --version
           ls -l /usr/bin/ld64.lld
 
-      - name: Fetch Kernel and IOKit symbol stubs
+      - name: Fetch IOKit symbol stubs
         run: |
           mkdir -p stubs
-          curl -LfsS --retry 3 -o stubs/Kernel.tbd https://raw.githubusercontent.com/phracker/MacOSX-SDKs/master/MacOSX10.15.sdk/System/Library/Frameworks/Kernel.framework/Versions/A/Kernel.tbd
           curl -LfsS --retry 3 -o stubs/IOKit.tbd https://raw.githubusercontent.com/phracker/MacOSX-SDKs/master/MacOSX10.15.sdk/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit.tbd
-          head -25 stubs/Kernel.tbd
+          head -12 stubs/IOKit.tbd
 
       - name: Compile kext objects
         run: |
@@ -53,10 +52,11 @@ jobs:
         run: |
           set -e
           ld64.lld -arch x86_64 -kext -platform_version macos 10.9 10.15 -dead_strip \
+            -undefined dynamic_lookup \
             -o build/IntelMausi.kext/Contents/MacOS/IntelMausi \
             build/obj/*.o \
             MacKernelSDK/Library/x86_64/libkmod.a \
-            stubs/Kernel.tbd stubs/IOKit.tbd
+            stubs/IOKit.tbd
           file build/IntelMausi.kext/Contents/MacOS/IntelMausi || true
 
       - name: Package IntelMausi.kext
