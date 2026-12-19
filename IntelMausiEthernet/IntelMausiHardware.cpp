@@ -216,6 +216,10 @@ IOReturn IntelMausi::setPowerStateSleepAction(OSObject *owner, void *arg1, void 
         dev->extendedConfigWrite16(offset, val16);
         IOLog("[IntelMausi]: setPowerStateSleep: wolActive=%d PMCSR=0x%04x -> 0x%04x\n",
               ethCtlr->wolActive, oldVal16, val16);
+        char pmcsrBuf[80];
+        snprintf(pmcsrBuf, sizeof(pmcsrBuf), "wolActive=%d old=0x%04x new=0x%04x",
+                 ethCtlr->wolActive, oldVal16, val16);
+        ethCtlr->setProperty("SxPMCSR", pmcsrBuf);
 
         IOSleep(10);
     }
@@ -317,6 +321,9 @@ void IntelMausi::intelEnable()
         u16 phy_data;
 
         e1e_rphy(&adapterData.hw, BM_WUS, &phy_data);
+        char phyWusBuf[64];
+        snprintf(phyWusBuf, sizeof(phyWusBuf), "PHY WUS=0x%04x", phy_data);
+        setProperty("LastWUS", phyWusBuf);
         if (phy_data) {
             IOLog("[IntelMausi]: PHY Wakeup cause - %s\n",
                                phy_data & E1000_WUS_EX ? "Unicast Packet" :
@@ -329,6 +336,9 @@ void IntelMausi::intelEnable()
         e1e_wphy(&adapterData.hw, BM_WUS, ~0);
     } else {
         u32 wus = intelReadMem32(E1000_WUS);
+        char macWusBuf[64];
+        snprintf(macWusBuf, sizeof(macWusBuf), "MAC WUS=0x%08x", wus);
+        setProperty("LastWUS", macWusBuf);
 
         if (wus) {
             IOLog("[IntelMausi]: MAC Wakeup cause - %s\n",
@@ -459,6 +469,14 @@ void IntelMausi::intelDisable()
               intelReadMem32(E1000_CTRL), intelReadMem32(E1000_CTRL_EXT),
               intelReadMem32(E1000_RCTL), intelReadMem32(E1000_WUFC),
               intelReadMem32(E1000_WUC), intelReadMem32(E1000_FWSM));
+        char sxBuf[256];
+        snprintf(sxBuf, sizeof(sxBuf),
+                 "flags2=0x%x wufc=0x%08x CTRL=0x%08x CTRL_EXT=0x%08x RCTL=0x%08x WUFC=0x%08x WUC=0x%08x FWSM=0x%08x",
+                 adapterData.flags2, wufc, intelReadMem32(E1000_CTRL),
+                 intelReadMem32(E1000_CTRL_EXT), intelReadMem32(E1000_RCTL),
+                 intelReadMem32(E1000_WUFC), intelReadMem32(E1000_WUC),
+                 intelReadMem32(E1000_FWSM));
+        setProperty("SxMACState", sxBuf);
         DebugLog("[IntelMausi]: WUFC=0x%08x.\n", wufc);
     } else {
         intelDown(&adapterData, true);
@@ -1896,6 +1914,10 @@ void IntelMausi::intelInitPhyWakeup(UInt32 wufc, struct IntelAddrData *addrData)
           wuc_enable, !!(wuc_enable & BM_WUC_ENABLE_BIT),
           !!(wuc_enable & BM_WUC_HOST_WU_BIT),
           !!(wuc_enable & E1000_WUC_PME_EN), retval);
+    char phyBuf[96];
+    snprintf(phyBuf, sizeof(phyBuf), "BM_WUC=0x%04x BM_RCTL=0x%04x ret=%d",
+             wuc_enable, phy_reg, retval);
+    setProperty("SxPHYState", phyBuf);
 
 release:
     hw->phy.ops.release(hw);
