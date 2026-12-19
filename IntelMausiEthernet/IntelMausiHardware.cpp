@@ -455,6 +455,10 @@ void IntelMausi::intelDisable()
             intelInitMacWakeup(wufc, &addrData);
             DebugLog("[IntelMausi]: Configure wakeup by MAC.\n");
         }
+        IOLog("[IntelMausi]: Sx MAC regs: CTRL=0x%08x CTRL_EXT=0x%08x RCTL=0x%08x WUFC=0x%08x WUC=0x%08x FWSM=0x%08x\n",
+              intelReadMem32(E1000_CTRL), intelReadMem32(E1000_CTRL_EXT),
+              intelReadMem32(E1000_RCTL), intelReadMem32(E1000_WUFC),
+              intelReadMem32(E1000_WUC), intelReadMem32(E1000_FWSM));
         DebugLog("[IntelMausi]: WUFC=0x%08x.\n", wufc);
     } else {
         intelDown(&adapterData, true);
@@ -1798,10 +1802,10 @@ void IntelMausi::intelInitPhyWakeup(UInt32 wufc, struct IntelAddrData *addrData)
     if (mac_reg & E1000_CTRL_RFCE)
         phy_reg |= BM_RCTL_RFCE;
 
-    if (enableWoM) {
-        /* Disable slave access to activate filters */
-        phy_reg &= ~BM_RCTL_SAE;
-    }
+    /* Slave Access Enable must always be cleared so the host (not SMBus)
+     * owns PHY wakeup in Sx (matches Mieze v3.0.1 and Linux e1000e).
+     */
+    phy_reg &= ~BM_RCTL_SAE;
 
     /* Configure PHY rx control */
     DebugLog("[IntelMausi]: PHY RCTL = 0x%04x.\n", phy_reg);
@@ -1888,6 +1892,10 @@ void IntelMausi::intelInitPhyWakeup(UInt32 wufc, struct IntelAddrData *addrData)
     if (retval) {
         DebugLog("[IntelMausi]: Failed to set PHY Host Wakeup bit.\n");
     }
+    IOLog("[IntelMausi]: PHY wakeup armed: BM_WUC=0x%04x (enable=%d host_wu=%d pme_en=%d) ret=%d\n",
+          wuc_enable, !!(wuc_enable & BM_WUC_ENABLE_BIT),
+          !!(wuc_enable & BM_WUC_HOST_WU_BIT),
+          !!(wuc_enable & E1000_WUC_PME_EN), retval);
 
 release:
     hw->phy.ops.release(hw);
@@ -1926,7 +1934,7 @@ void IntelMausi::intelInitMacWakeup(UInt32 wufc, struct IntelAddrData *addrData)
         intelWriteMem32(E1000_IPAV, av);
     }
     intelWriteMem32(E1000_WUFC, wufc);
-    intelWriteMem32(E1000_WUC, E1000_WUC_PME_EN);
+    intelWriteMem32(E1000_WUC, E1000_WUC_PME_EN | E1000_WUC_PME_STATUS);
 }
 
 
