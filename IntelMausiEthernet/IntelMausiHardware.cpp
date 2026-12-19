@@ -435,10 +435,13 @@ void IntelMausi::intelDisable()
             intelWriteMem32(E1000_CTRL_EXT, ctrlExt);
         }
 
-        /* Ensure the PHY is out of power-down before programming Sx wake
-         * registers (matches Linux __e1000_shutdown for S3/S4/S5).
+        /* Do NOT call e1000e_power_up_phy() here: on macOS the PHY is already
+         * powered in S0, and e1000e_power_up_phy() -> e1000_setup_link_ich8lan()
+         * -> e1000_copper_link_autoneg() unconditionally sets BMCR_ANRESTART,
+         * dropping the link right before Sx entry. The subsequent Sx workarounds
+         * (GBE_DISABLE / REQ_PLL_CLK clear) then leave the PHY stuck mid-negotiation
+         * in S3, breaking magic-packet wake. Keep Mieze's original ordering.
          */
-        e1000e_power_up_phy(&adapterData);
 
         if (adapterData.flags & FLAG_IS_ICH)
             e1000_suspend_workarounds_ich8lan(hw);
@@ -464,10 +467,8 @@ void IntelMausi::intelDisable()
         e1000e_igp3_phy_powerdown_workaround_ich8lan(&adapterData.hw);
     } else if (hw->mac.type >= e1000_pch_lpt) {
         if (wufc && !(wufc & (E1000_WUFC_EX | E1000_WUFC_MC | E1000_WUFC_BC))) {
-            /* ULP does not support wake from unicast, multicast or broadcast.
-             * Enter ULP in Sx mode (to_sx = true) so WOL_HOST stays enabled.
-             */
-            e1000_enable_ulp_lpt_lp(hw, true);
+            /* ULP does not support wake from unicast, multicast or broadcast. */
+            e1000_enable_ulp_lpt_lp(hw, false);
         }
     }
 
