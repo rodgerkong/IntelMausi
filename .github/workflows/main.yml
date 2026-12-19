@@ -12,12 +12,8 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-14, macos-15]
+    name: Build
+    runs-on: macos-14
     env:
       JOB_TYPE: BUILD
     steps:
@@ -26,20 +22,16 @@ jobs:
         with:
           repository: acidanthera/MacKernelSDK
           path: MacKernelSDK
-      - name: Prepare build environment
-        run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-          mkdir -p ../Lilu
-          ln -sfn "$GITHUB_WORKSPACE/MacKernelSDK" ../Lilu/MacKernelSDK
-          xcodebuild -version
+      - name: Show Xcode version
+        run: xcodebuild -version
 
-      - run: xcodebuild -jobs 1 -configuration Debug
-      - run: xcodebuild -jobs 1 -configuration Release
+      - run: xcodebuild -jobs 1 -scheme IntelMausi -configuration Debug ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO
+      - run: xcodebuild -jobs 1 -scheme IntelMausi -configuration Release ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO
 
       - name: Upload to Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Artifacts-${{ matrix.os }}
+          name: Artifacts
           path: build/*/*.zip
       - name: Upload to Release
         if: github.event_name == 'release'
@@ -62,12 +54,8 @@ jobs:
         with:
           repository: acidanthera/MacKernelSDK
           path: MacKernelSDK
-      - name: Prepare build environment
-        run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-          mkdir -p ../Lilu
-          ln -sfn "$GITHUB_WORKSPACE/MacKernelSDK" ../Lilu/MacKernelSDK
-          xcodebuild -version
+      - name: Show Xcode version
+        run: xcodebuild -version
 
       - run: xcodebuild analyze -quiet -scheme IntelMausi -configuration Debug CLANG_ANALYZER_OUTPUT=plist-html CLANG_ANALYZER_OUTPUT_DIR="$(pwd)/clang-analyze" && [ "$(find clang-analyze -name "*.html")" = "" ]
       - run: xcodebuild analyze -quiet -scheme IntelMausi -configuration Release CLANG_ANALYZER_OUTPUT=plist-html CLANG_ANALYZER_OUTPUT_DIR="$(pwd)/clang-analyze" && [ "$(find clang-analyze -name "*.html")" = "" ]

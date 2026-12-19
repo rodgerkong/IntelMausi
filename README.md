@@ -11,6 +11,25 @@ repository. Do use the original version when uncertain. No support or troublesho
 
 Wake on LAN functionality should work out of the box. On misconfigured hardware one may try to force-enable it by injecting `mausi-force-wol` device property (with any value, recommended), or `-mausiwol` boot argument (for testing purposes).
 
+## Building from source
+
+The driver builds with native **Xcode** and [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK), targeting **Intel `x86_64`** with a minimum deployment target of **macOS 10.13 High Sierra** (compatible with Intel platforms such as X99 / LGA2011-3 running macOS 10.13 through macOS 15 Sequoia and newer).
+
+On a Mac with Xcode installed (open Xcode once after installation to accept the license):
+
+1. Clone this repository:
+   ```sh
+   git clone https://github.com/rodgerkong/IntelMausi.git
+   cd IntelMausi
+   ```
+2. Build the Release kext either by double-clicking **`build.command`** in Finder, or from Terminal:
+   ```sh
+   ./scripts/build-xcode.sh Release
+   ```
+   The script automatically fetches `MacKernelSDK` into `./MacKernelSDK` on the first run and produces `build/Release/IntelMausi-1.0.9-RELEASE.zip`.
+
+Alternatively, run `git clone https://github.com/acidanthera/MacKernelSDK.git` inside the repository root and open `IntelMausiEthernet.xcodeproj` in Xcode, select the **`IntelMausi`** scheme (not `IntelSnowMausi`), and choose **Product → Archive** or **Build** (⌘B).
+
 ---
 
 A few days before Christmas I started my latest project, a new driver for recent Intel onboard LAN controllers. My intention was not to replace hnak's AppleIntelE1000e.kext completely but to deliver best performance and stability on recent hardware. That's why I dropped support for a number of older NICs. Currently the driver supports:
