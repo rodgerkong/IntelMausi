@@ -208,17 +208,17 @@ IOReturn IntelMausi::setPowerStateSleepAction(OSObject *owner, void *arg1, void 
 
         val16 &= ~(kPCIPMCSPowerStateMask | kPCIPMCSPMEStatus | kPCIPMCSPMEEnable);
 
-        if (ethCtlr->wolActive)
+        if (ethCtlr->wolArmed)
             val16 |= (kPCIPMCSPMEStatus | kPCIPMCSPMEEnable | kPCIPMCSPowerStateD3);
         else
             val16 |= kPCIPMCSPowerStateD3;
 
         dev->extendedConfigWrite16(offset, val16);
-        IOLog("[IntelMausi]: setPowerStateSleep: wolActive=%d PMCSR=0x%04x -> 0x%04x\n",
-              ethCtlr->wolActive, oldVal16, val16);
-        char pmcsrBuf[80];
-        snprintf(pmcsrBuf, sizeof(pmcsrBuf), "wolActive=%d old=0x%04x new=0x%04x",
-                 ethCtlr->wolActive, oldVal16, val16);
+        IOLog("[IntelMausi]: setPowerStateSleep: wolActive=%d wolArmed=%d PMCSR=0x%04x -> 0x%04x\n",
+              ethCtlr->wolActive, ethCtlr->wolArmed, oldVal16, val16);
+        char pmcsrBuf[96];
+        snprintf(pmcsrBuf, sizeof(pmcsrBuf), "wolActive=%d wolArmed=%d old=0x%04x new=0x%04x",
+                 ethCtlr->wolActive, ethCtlr->wolArmed, oldVal16, val16);
         ethCtlr->setProperty("SxPMCSR", pmcsrBuf);
 
         IOSleep(10);
@@ -290,6 +290,9 @@ void IntelMausi::intelEnable()
 {
     struct e1000_hw *hw = &adapterData.hw;
     const IONetworkMedium *selectedMedium;
+
+    /* Running in S0: wake filters are not armed. intelDisable() sets wolArmed. */
+    wolArmed = false;
 
     selectedMedium = getSelectedMedium();
 
@@ -391,7 +394,7 @@ void IntelMausi::intelDisable()
     struct IntelAddrData addrData;
     struct e1000_hw *hw = &adapterData.hw;
     u32 ctrl, ctrlExt, rctl, status;
-    u32 wufc = wolActive ? (adapterData.wol | E1000_WUFC_MAG) : 0;
+    u32 wufc = wolCapable ? (adapterData.wol | E1000_WUFC_MAG) : 0;
     u32 linkStatus = kIONetworkLinkValid;
     int retval = 0;
 
@@ -413,7 +416,29 @@ void IntelMausi::intelDisable()
     if (status & E1000_STATUS_LU)
         wufc &= ~E1000_WUFC_LNKC;
 
-    if (wolActive && wufc) {
+    /*
+     * Arm Sx wake whenever the controller is PME-capable. Do NOT gate this on
+     * wolActive: the framework only sets it via setWakeOnMagicPacket(true),
+     * which on this system's sleep path never fires before the controller is
+     * disabled, leaving WUFC clear and the PHY powered down in Sx (no link,
+     * no magic-packet wake). Always arming mirrors the Windows/Linux e1000e
+     * behavior verified on this machine. wolActive stays diagnostic-only.
+     */
+    wolArmed = (wufc != 0);
+    {
+        OSNumber *lsNum = OSDynamicCast(OSNumber, getProperty("IOLinkStatus"));
+        char decBuf[160];
+
+        snprintf(decBuf, sizeof(decBuf),
+                 "wolCapable=%d wolActive=%d wolArmed=%d wol=0x%08x wufc=0x%08x LU=%d regLink=0x%08x",
+                 wolCapable ? 1 : 0, wolActive ? 1 : 0, wolArmed ? 1 : 0,
+                 adapterData.wol, wufc,
+                 (status & E1000_STATUS_LU) ? 1 : 0,
+                 lsNum ? lsNum->unsigned32BitValue() : 0xFFFFFFFFu);
+        setProperty("SxWOLDecision", decBuf);
+    }
+
+    if (wufc) {
         /* Get interface's IP addresses. */
         getAddressList(&addrData);
 

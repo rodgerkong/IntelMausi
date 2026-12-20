@@ -193,6 +193,8 @@ bool IntelMausi::init(OSDictionary *properties)
         isRssSet = false;
         wolCapable = false;
         wolActive = false;
+        wolArmed = false;
+        womReqCount = 0;
         enableCSO6 = false;
         enableWakeS5 = true;
         pciPMCtrlOffset = 0;
@@ -445,10 +447,10 @@ void IntelMausi::systemWillShutdown(IOOptionBits specifier)
 
     if ((kIOMessageSystemWillPowerOff | kIOMessageSystemWillRestart) & specifier) {
         bool wasEnabled = isEnabled;
-        bool wakeFromS5 = enableWakeS5 && wolCapable && wolActive;
+        bool wakeFromS5 = enableWakeS5 && wolCapable;
 
-        IOLog("[IntelMausi]: systemWillShutdown: enabled=%d wolCapable=%d wolActive=%d enableWakeS5=%d wol=0x%x\n",
-              wasEnabled, wolCapable, wolActive, enableWakeS5, adapterData.wol);
+        IOLog("[IntelMausi]: systemWillShutdown: enabled=%d wolCapable=%d wolActive=%d wolArmed=%d enableWakeS5=%d wol=0x%x\n",
+              wasEnabled, wolCapable, wolActive, wolArmed, enableWakeS5, adapterData.wol);
 
         if (wakeFromS5) {
             adapterData.wol |= E1000_WUFC_MAG;
@@ -1554,6 +1556,11 @@ IOReturn IntelMausi::setWakeOnMagicPacket(bool active)
 
     if (wolCapable) {
         wolActive = active;
+        womReqCount++;
+        char womBuf[64];
+        snprintf(womBuf, sizeof(womBuf), "calls=%u active=%d",
+                 womReqCount, active ? 1 : 0);
+        setProperty("WOMRequest", womBuf);
         if (active)
             adapterData.wol |= E1000_WUFC_MAG;
         else

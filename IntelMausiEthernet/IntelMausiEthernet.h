@@ -543,9 +543,11 @@ private:
     bool forceReset;
     bool wolCapable;
     bool wolActive;
+    bool wolArmed;
     bool enableCSO6;
     bool enableWoM;
     bool enableWakeS5;
+    UInt32 womReqCount;
 
     /* mbuf_t arrays */
     struct intelTxBufferInfo txBufArray[kNumTxDesc];
