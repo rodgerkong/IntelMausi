@@ -434,6 +434,7 @@ private:
     void intelPhyReadStatus(struct e1000_adapter *adapter);
     void intelInitPhyWakeup(UInt32 wufc, struct IntelAddrData *addrData);
     void intelInitMacWakeup(UInt32 wufc, struct IntelAddrData *addrData);
+    bool intelWolRequested();
     void intelSetupAdvForMedium(const IONetworkMedium *medium);
     void intelFlushLPIC();
     void setMaxLatency(UInt32 linkSpeed);
@@ -544,6 +545,8 @@ private:
     bool wolCapable;
     bool wolActive;
     bool wolArmed;
+    bool forceWol;
+    bool bsdEnabled;
     bool enableCSO6;
     bool enableWoM;
     bool enableWakeS5;

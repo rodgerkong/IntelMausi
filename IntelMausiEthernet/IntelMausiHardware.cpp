@@ -19,6 +19,7 @@
  */
 
 #include <sys/random.h>
+#include <IOKit/pwr_mgt/IOPM.h>
 #include "IntelMausiEthernet.h"
 
 #pragma mark --- hardware initialization methods ---
@@ -385,6 +386,28 @@ void IntelMausi::intelEnable()
 
 
 /**
+ * intelWolRequested
+ *
+ * Returns true when a wake on magic packet is wanted in Sx: either WOL is
+ * forced by boot-arg / device property, the framework already delivered the
+ * request through setWakeOnMagicPacket(), or the system is set to wake on
+ * network (kPMEthernetWakeOnLANSettings is the same source the interface
+ * consults right before it disables the controller).
+ */
+bool IntelMausi::intelWolRequested()
+{
+    unsigned long wakeSetting = 0;
+
+    if (forceWol || wolActive)
+        return true;
+
+    getAggressiveness(kPMEthernetWakeOnLANSettings, &wakeSetting);
+
+    return (wakeSetting & kIOEthernetWakeOnMagicPacket) != 0;
+}
+
+
+/**
  * intelDisable
  *
  * Reference: __e1000_shutdown(struct pci_dev *pdev, bool runtime)
@@ -394,7 +417,7 @@ void IntelMausi::intelDisable()
     struct IntelAddrData addrData;
     struct e1000_hw *hw = &adapterData.hw;
     u32 ctrl, ctrlExt, rctl, status;
-    u32 wufc = wolCapable ? (adapterData.wol | E1000_WUFC_MAG) : 0;
+    u32 wufc = (wolCapable && intelWolRequested()) ? (adapterData.wol | E1000_WUFC_MAG) : 0;
     u32 linkStatus = kIONetworkLinkValid;
     int retval = 0;
 
@@ -417,12 +440,13 @@ void IntelMausi::intelDisable()
         wufc &= ~E1000_WUFC_LNKC;
 
     /*
-     * Arm Sx wake whenever the controller is PME-capable. Do NOT gate this on
-     * wolActive: the framework only sets it via setWakeOnMagicPacket(true),
-     * which on this system's sleep path never fires before the controller is
-     * disabled, leaving WUFC clear and the PHY powered down in Sx (no link,
-     * no magic-packet wake). Always arming mirrors the Windows/Linux e1000e
-     * behavior verified on this machine. wolActive stays diagnostic-only.
+     * The wake request cannot come from wolActive alone: the framework only
+     * sets it via setWakeOnMagicPacket() right before it disables the
+     * controller, and that call never happens when the interface reports no
+     * valid link at that moment (see IOEthernetInterface::
+     * controllerWillChangePowerState). intelWolRequested() also honors the
+     * system setting and forced WOL, while a disabled womp still leaves the
+     * PHY powered down. S5 requests wolActive explicitly on shutdown.
      */
     wolArmed = (wufc != 0);
     {
@@ -430,8 +454,8 @@ void IntelMausi::intelDisable()
         char decBuf[160];
 
         snprintf(decBuf, sizeof(decBuf),
-                 "wolCapable=%d wolActive=%d wolArmed=%d wol=0x%08x wufc=0x%08x LU=%d regLink=0x%08x",
-                 wolCapable ? 1 : 0, wolActive ? 1 : 0, wolArmed ? 1 : 0,
+                 "wolCapable=%d wolActive=%d forceWol=%d wolArmed=%d wol=0x%08x wufc=0x%08x LU=%d regLink=0x%08x",
+                 wolCapable ? 1 : 0, wolActive ? 1 : 0, forceWol ? 1 : 0, wolArmed ? 1 : 0,
                  adapterData.wol, wufc,
                  (status & E1000_STATUS_LU) ? 1 : 0,
                  lsNum ? lsNum->unsigned32BitValue() : 0xFFFFFFFFu);

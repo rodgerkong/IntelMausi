@@ -194,6 +194,8 @@ bool IntelMausi::init(OSDictionary *properties)
         wolCapable = false;
         wolActive = false;
         wolArmed = false;
+        forceWol = false;
+        bsdEnabled = false;
         womReqCount = 0;
         enableCSO6 = false;
         enableWakeS5 = true;
@@ -258,7 +260,6 @@ bool IntelMausi::start(IOService *provider)
 {
     int tmp = 0;
     bool result;
-    bool forceWol = false;
 
     if (!PE_parse_boot_argn("-mausiwol", &tmp, sizeof(tmp))) {
         tmp = provider->getProperty("mausi-force-wol") != nullptr;
@@ -447,13 +448,19 @@ void IntelMausi::systemWillShutdown(IOOptionBits specifier)
 
     if ((kIOMessageSystemWillPowerOff | kIOMessageSystemWillRestart) & specifier) {
         bool wasEnabled = isEnabled;
-        bool wakeFromS5 = enableWakeS5 && wolCapable;
+        bool wakeFromS5 = enableWakeS5 && wolCapable && (kIOMessageSystemWillPowerOff & specifier);
 
         IOLog("[IntelMausi]: systemWillShutdown: enabled=%d wolCapable=%d wolActive=%d wolArmed=%d enableWakeS5=%d wol=0x%x\n",
               wasEnabled, wolCapable, wolActive, wolArmed, enableWakeS5, adapterData.wol);
 
         if (wakeFromS5) {
+            /* Wake on LAN from S5 is not covered by the system's "wake on
+             * magic packet" setting, which only applies to sleep, so request
+             * it here.
+             */
             adapterData.wol |= E1000_WUFC_MAG;
+            wolActive = true;
+
             if (!wasEnabled) {
                 /* driverDisable() returns early when the interface is already down,
                  * so program the wake registers explicitly here.
@@ -464,13 +471,6 @@ void IntelMausi::systemWillShutdown(IOOptionBits specifier)
 
         disable(netif);
 
-        if (wakeFromS5) {
-            /* S5 shutdown skips setPowerState(kPowerStateOff); arm PME in PMCSR
-             * and place the controller into D3 so the PCH can wake it.
-             */
-            setPowerStateSleepAction(this, NULL, NULL, NULL, NULL);
-        }
-
         /* Restore the original MAC address. */
         adapterData.hw.mac.ops.rar_set(&adapterData.hw, adapterData.hw.mac.perm_addr, 0);
 
@@ -478,6 +478,15 @@ void IntelMausi::systemWillShutdown(IOOptionBits specifier)
          * Let the firmware know that the network interface is now closed
          */
         e1000e_release_hw_control(&adapterData);
+
+        if (wakeFromS5) {
+            /* S5 shutdown skips setPowerState(kPowerStateOff); arm PME in PMCSR
+             * and place the controller into D3 so the PCH can wake it. Keep this
+             * the last register access, the controller does not decode its
+             * registers in D3.
+             */
+            setPowerStateSleepAction(this, NULL, NULL, NULL, NULL);
+        }
     }
 
     DebugLog("[IntelMausi]: systemWillShutdown() <===\n");
@@ -497,16 +506,36 @@ IOReturn IntelMausi::enable(IOKernelDebugger *debugger)
 IOReturn IntelMausi::disable(IOKernelDebugger *debugger)
 {
     DebugLog("[IntelMausi]: disable(IOKernelDebugger *debugger) <===\n");
+
+    /*
+     * The debugger nub is an interested driver of this controller and, as the
+     * last one registered, is told first about every power state change. At
+     * that point the BSD interface has not programmed its wake filters yet,
+     * so tearing the hardware down here would run intelDisable() with the
+     * wake request still unset and report the link as down, which makes the
+     * interface drop the wake-on-LAN filters. Keep the hardware up as long
+     * as the BSD interface owns it, it disables the controller right after.
+     */
+    if (bsdEnabled)
+        return kIOReturnSuccess;
+
     return driverDisable();
 }
 
 IOReturn IntelMausi::enable(IONetworkInterface *netif)
 {
-    return driverEnable();
+    IOReturn result = driverEnable();
+
+    /* From now on the hardware data path is owned by the BSD interface. */
+    bsdEnabled = (result == kIOReturnSuccess);
+
+    return result;
 }
 
 IOReturn IntelMausi::disable(IONetworkInterface *netif)
 {
+    bsdEnabled = false;
+
     return driverDisable();
 }
 
