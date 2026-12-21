@@ -46,15 +46,25 @@ fi
 echo "==> Using $(xcodebuild -version | tr '\n' ' ')"
 echo "==> Building IntelMausi ($CONFIG, x86_64)"
 
+# SYMROOT/OBJROOT pin the products to ./build, matching the paths the summary
+# below and the CI artifact globs (build/*/*.zip) expect. Without them a
+# -scheme build silently goes to ~/Library/Developer/Xcode/DerivedData.
+#
+# Wipe ./build up front instead of passing "clean": the new build system
+# refuses to delete a SYMROOT that contains files it did not create itself.
+rm -rf "$ROOT/build"
+
 xcodebuild \
   -project IntelMausiEthernet.xcodeproj \
   -scheme IntelMausi \
   -configuration "$CONFIG" \
   ARCHS=x86_64 \
   ONLY_ACTIVE_ARCH=NO \
-  clean build
+  "SYMROOT=$ROOT/build" \
+  "OBJROOT=$ROOT/build/Intermediates" \
+  build
 
-ZIP="$(find "$ROOT/build/$CONFIG" -maxdepth 1 -name 'IntelMausi-*-'"$CONFIG"'.zip' -print -quit)"
+ZIP="$(find "$ROOT/build/$CONFIG" -maxdepth 1 -iname 'IntelMausi-*-'"$CONFIG"'.zip' -print -quit)"
 echo
 echo "Build succeeded: ${ZIP:-$ROOT/build/$CONFIG/IntelMausi.kext}"
 if [[ -n "${ZIP:-}" ]] && command -v shasum >/dev/null 2>&1; then
