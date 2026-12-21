@@ -13,7 +13,9 @@ env:
 jobs:
   build:
     name: Build
-    runs-on: macos-14
+    # macos-14 images were retired by GitHub on 2026-11-02; macos-15 is the
+    # drop-in arm64 replacement (x86_64 kexts still build via ARCHS=x86_64).
+    runs-on: macos-15
     env:
       JOB_TYPE: BUILD
     steps:
